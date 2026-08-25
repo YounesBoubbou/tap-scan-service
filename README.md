@@ -112,15 +112,34 @@ chargers, and because lat, lon and evolving client metadata want PostGIS and JSO
 imported inside `connect()`, so the module imports with no database at all. See
 [ADR 0004](docs/adr/0004-storage-behind-protocols.md).
 
-## Model
+## Model choice
 
-`microsoft/trocr-base-printed`, fine-tuned on the last two decoder layers and the output head,
-84M of 334M. Three reasons point the same way: on a few dozen scans, updating all 334M is
-overfitting; the failure it has is a receipt language prior from SROIE, which lives in the
-decoder; and full AdamW state for 334M does not fit in 16 GB. See [ADR 0002](docs/adr/0002-model-choice.md).
+The sticker ID is printed text on a small crop, so this is a recognition problem and not a
+detection one. What was on the table:
 
-`predict` receives text line crops, not whole stickers. Finding the printed ID inside a photo
-happens on the phone, which already knows where the QR block is.
+| Option | Verdict |
+| --- | --- |
+| Tesseract | Needs no training, but cannot be improved from our labels. The entire premise here is that the model gets better as resolutions arrive, and Tesseract has no way to consume them. |
+| Train from scratch | Hopeless at this data volume. A few dozen labelled scans cannot teach character recognition from nothing. |
+| Text detector plus OCR | A second model, and bounding box labels we do not have. Outside a take home. |
+| `trocr-large-printed` | Triples inference cost where the base model is not the limit. The failure mode is a language prior, not capacity. |
+| **`trocr-base-printed`** | **Chosen.** Already pretrained on printed text, improvable from our free labels, and small enough to fine-tune on a CPU laptop. |
+
+Then a second question, what the OCR stage actually receives:
+
+| | Approach | Cost |
+| --- | --- | --- |
+| A | Feed it the whole sticker photo | Will read badly. Not what the model is for. |
+| B | Detect the text region server side, then OCR the crop | Needs a detector, which is a second model, well outside a take home |
+| C | **Declare that the stage receives a text line crop from an upstream detector, and generate synthetic data as crops** | Honest, scoped, one sentence in ADR-0002 |
+
+C, because the phone has already computed the QR finder pattern geometry and therefore already
+knows where the printed ID sits. Pushing the crop to the client costs nothing and removes a model.
+
+Fine-tuning touches the last two decoder layers and the output head, 84M of 334M. Three reasons
+point the same way: on a few dozen scans, updating all 334M is overfitting; the failure it has is
+a receipt language prior from SROIE, which lives in the decoder; and full AdamW state for 334M
+does not fit in 16 GB. See [ADR 0002](docs/adr/0002-model-choice.md).
 
 ## What this is not
 
