@@ -25,6 +25,8 @@ ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 SITES = ["AMS", "RTM", "UTR", "EIN", "GRN"]
 DEVICES = ["pixel-7a", "iphone-13", "galaxy-s21", "iphone-15", "moto-g54"]
 BASE_TIME = datetime(2026, 8, 24, 9, 0, tzinfo=timezone.utc)
+# Wide enough that a 0.15 warp bites into blank margin instead of into the first character.
+MARGIN = 72
 FONT_CANDIDATES = [
     "C:/Windows/Fonts/consolab.ttf",
     "/System/Library/Fonts/Menlo.ttc",
@@ -52,8 +54,11 @@ def sticker_id(rng: random.Random) -> str:
 
 def render(text: str, hard: bool, font: Font) -> Image.Image:
     """Render the ID as a text line crop, degraded when this is meant to be a hard case."""
-    image = Image.new("RGB", (384, 64), (245, 245, 242))
-    ImageDraw.Draw(image).text((12, 12), text, font=font, fill=(15, 15, 15))
+    image = Image.new("RGB", (448, 64), (245, 245, 242))
+    # MARGIN, not a token inset. A warp at 0.15 pulls the top left corner in by 15 percent
+    # of the width, which clipped the first character clean off a crop that started at x=12.
+    # A truncated ID is unreadable in principle, and training on one teaches hallucination.
+    ImageDraw.Draw(image).text((MARGIN, 12), text, font=font, fill=(15, 15, 15))
     if not hard:
         return image
     # Only the augmentations already in app/ml/augment.py, and warp at 0.15 rather than its
