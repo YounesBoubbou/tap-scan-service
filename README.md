@@ -64,6 +64,29 @@ A fine-tuned model ships only if it is measurably better on the scans that matte
 
 See [ADR 0003](docs/adr/0003-validation-and-promotion.md).
 
+## Measured result
+
+One run on 40 synthetic scans at seed 5, split into 24 training and 16 holdout, scored against
+base `microsoft/trocr-base-printed` on the identical holdout.
+
+| | base | fine-tuned, 3 epochs at lr 1e-5 |
+| --- | --- | --- |
+| CER | 0.120 | 0.328 |
+| exact match | 0.563 | 0.063 |
+| hard case exact match | 0.222 | 0.000 |
+
+Fine-tuning made the model worse on every metric. Twenty four labelled samples is not enough to
+move an 84M parameter tail without damaging the decoder's language prior, and neither learning
+rate tried rescued it: 5e-5 for one epoch scored 0.000 exact match, 1e-5 for three epochs scored
+0.063.
+
+That is the promotion gate working. This version promoted only because it was the first recorded
+and had no baseline to beat. Measured against the base numbers it fails both criteria, hard case
+exact match falling and CER regressing, so the gate would have refused it. A gate that says no is
+the point, and this is it saying no rather than a claim that it would.
+
+The next thing to try is more labels, not more epochs.
+
 ## Storage
 
 `ScanRepository`, `ImageStore` and `JobQueue` are `typing.Protocol` definitions, so the app never
