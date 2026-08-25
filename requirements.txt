@@ -1,0 +1,26 @@
+# Python 3.10 or newer. 3.9 fails, because Pydantic v2 evaluates str | None at runtime.
+# The torch pin is a CPU build, so this index is needed to resolve it.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# API
+fastapi==0.141.1
+uvicorn==0.52.4
+pydantic==2.13.4
+python-multipart==0.0.32
+
+# Imaging and metrics
+pillow==12.3.0
+jiwer==4.0.0
+
+# Model. transformers must stay below 5: TrOCR ships no tokenizer.json, and version 5
+# dropped the slow tokenizer conversion path that builds one on the fly.
+torch==2.6.0+cpu
+transformers==4.57.6
+
+# Tests, and the client the seeding script posts with
+pytest==9.1.1
+httpx==0.28.1
+
+# Needed only to run against a real Postgres. app/storage/postgres.py imports it inside
+# connect(), never at module scope, so the test suite installs and runs without it.
+# psycopg[binary]==3.2.9

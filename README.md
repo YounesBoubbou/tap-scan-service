@@ -1,0 +1,116 @@
+# tap-scan-service
+
+Drivers at a charge point scan a QR sticker to start a session. When the QR block is scratched,
+faded or photographed badly, the decode fails and the driver is stuck in a car park. This service
+ingests those failed scans, learns to read the printed sticker ID next to the QR block, and only
+ships a new model when it can prove it reads the failures better than the one in production.
+
+## Quickstart
+
+```bash
+python -m venv .venv && .venv/Scripts/activate    # source .venv/bin/activate on macOS or Linux
+pip install -r requirements.txt
+
+pytest -q                                          # 31 tests, no network, no model download
+uvicorn app.main:app --reload                      # http://127.0.0.1:8000/docs
+```
+
+Then, in a second terminal, seed it and train:
+
+```bash
+python -m scripts.make_synthetic --count 40        # 40 scans, half of them hard cases
+curl -X POST localhost:8000/train -H "content-type: application/json" -d '{"epochs": 1}'
+curl localhost:8000/models
+```
+
+The first training run downloads `microsoft/trocr-base-printed` once, roughly 1.3 GB. It takes
+about 90 seconds on a CPU laptop after that.
+
+## The API
+
+| Route | What it does |
+| --- | --- |
+| `POST /scans` | Ingest one photo plus its metadata. Scores blur, and self labels the scan when the QR decoded. |
+| `POST /scans/{id}/resolution` | Label a failed scan after the fact, once the charger says which sticker it was. |
+| `POST /train` | Fine-tune on the labelled scans, score the holdout, and record the promotion decision. |
+| `GET /models` | Every version trained, with its metrics and whether it shipped. |
+
+## How the labels arrive
+
+Nobody hand labels this data. Two sources, both free:
+
+- **QR decode.** When the phone reads the QR block, its payload is the ground truth for the photo
+  sitting next to it. These are the easy scans, and they are most of the training set.
+- **Resolution.** When the decode fails, the driver usually plugs in anyway, and the charger then
+  reports which sticker they were standing at. That arrives seconds to minutes later and labels
+  exactly the photos the model exists to read.
+
+The second source is the interesting one, because it labels the hard cases for free.
+See [ADR 0001](docs/adr/0001-label-sourcing.md).
+
+## How a model gets promoted
+
+A fine-tuned model ships only if it is measurably better on the scans that matter.
+
+- **The split is by device and capture time, never random.** One failed scan attempt produces
+  several near identical frames from the same phone seconds apart. A random split puts them on
+  both sides and inflates every number. The holdout is made of devices the model has never seen.
+- **Two metrics.** Character error rate says how close the read was. Exact match says whether the
+  driver actually got plugged in, and a sticker ID one character wrong is as useless as one that
+  is entirely wrong.
+- **The gate.** Promote only if hard case exact match improves and overall CER does not regress.
+  Gating on overall accuracy alone would promote a model that only got better at scans the QR
+  decoder already handles for free.
+
+See [ADR 0003](docs/adr/0003-validation-and-promotion.md).
+
+## Storage
+
+`ScanRepository`, `ImageStore` and `JobQueue` are `typing.Protocol` definitions, so the app never
+imports a database driver. In memory implementations back both the tests and the demo, which is
+why the whole suite runs offline in under a second with no Docker.
+
+`app/storage/postgres.py` holds the production shape: the DDL, the indexes, the constraints and
+the parameterized SQL. Postgres because labels arrive late and update rows in place, because
+`list_labelled` is a filtered scan a partial index serves, because scans join to stickers and
+chargers, and because lat, lon and evolving client metadata want PostGIS and JSONB. `psycopg` is
+imported inside `connect()`, so the module imports on a machine with no database at all.
+
+See [ADR 0004](docs/adr/0004-storage-behind-protocols.md).
+
+## Model
+
+`microsoft/trocr-base-printed`, fine-tuned on the last two decoder layers and the output head,
+84M of 334M parameters. Three reasons point the same way: with a few dozen labelled scans,
+updating all 334M is overfitting; the failure this model actually has is a receipt language prior
+it picked up from SROIE, which lives in the decoder; and full AdamW state for 334M parameters does
+not fit in 16 GB. See [ADR 0002](docs/adr/0002-model-choice.md).
+
+`predict` receives text line crops, not whole stickers. Finding the printed ID inside a photo
+happens on the phone, which already knows where the QR block is.
+
+## What this is not
+
+- **Nothing connects to a database.** `postgres.py` is reviewed code and never executed, and no
+  test covers it. It shows the shape, it does not prove it.
+- **The job queue is a list.** `POST /train` enqueues the run so the production seam is real, then
+  trains inline so the demo stays one command. A deployment would have a worker pop it.
+- **The data is synthetic.** `scripts/make_synthetic.py` renders sticker IDs and degrades the hard
+  cases with a perspective warp and a mild blur, using only the augmentations in `app/ml/augment.py`.
+  Real scans fail in ways this does not imitate: glare, partial occlusion, motion.
+- **The holdout is small,** so the metrics are noisy and the first model always promotes, having
+  no baseline to beat.
+
+## Layout
+
+```
+app/
+  main.py            app factory, the only place that picks storage implementations
+  schemas.py         Pydantic contract shared by the API, the ML code and storage
+  api/routes.py      the four routes
+  ml/                quality scoring, augmentation, dataset splitting, training, evaluation
+  storage/           Protocol definitions, in memory implementations, Postgres SQL
+docs/adr/            four decision records
+scripts/             synthetic data generator
+tests/               31 tests, offline
+```
