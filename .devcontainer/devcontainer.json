@@ -1,0 +1,7 @@
+{
+  "name": "tap-scan-service",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "pip install -r requirements-demo.txt && pip install pytest==9.1.1",
+  "forwardPorts": [8000],
+  "portsAttributes": { "8000": { "label": "tap-scan-service", "onAutoForward": "openPreview" } }
+}

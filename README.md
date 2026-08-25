@@ -10,12 +10,12 @@ ships a new model when it can prove it reads the failures better than the one in
 ```bash
 python -m venv .venv && .venv/Scripts/activate    # source .venv/bin/activate on macOS or Linux
 pip install -r requirements.txt
-
 pytest -q                                          # 31 tests, no network, no model download
 uvicorn app.main:app --reload                      # http://127.0.0.1:8000/docs
 ```
 
-Then, in a second terminal, seed it and train:
+Then, in a second terminal, seed it and train. The first run downloads
+`microsoft/trocr-base-printed` once, roughly 1.3 GB.
 
 ```bash
 python -m scripts.make_synthetic --count 40        # 40 scans, half of them hard cases
@@ -23,8 +23,20 @@ curl -X POST localhost:8000/train -H "content-type: application/json" -d '{"epoc
 curl localhost:8000/models
 ```
 
-The first training run downloads `microsoft/trocr-base-printed` once, roughly 1.3 GB. It takes
-about 90 seconds on a CPU laptop after that.
+## Demo on a machine that has nothing installed
+
+`requirements-demo.txt` is the API without the model. It installs in seconds, no torch and no
+model download, and `POST /scans`, `POST /scans/{id}/resolution` and `GET /models` all work.
+Only `POST /train` needs the full requirements.
+
+```bash
+pip install -r requirements-demo.txt
+uvicorn app.main:app                               # then open /docs
+python -m scripts.make_synthetic --count 40        # in a second terminal
+```
+
+A devcontainer is included, so the green **Code** button opens this in a GitHub Codespace with that
+install done. [docs/demo.md](docs/demo.md) records a real run, for talking through the numbers.
 
 ## The API
 
@@ -97,17 +109,15 @@ why the whole suite runs offline in under a second with no Docker.
 the parameterized SQL. Postgres because labels arrive late and update rows in place, because
 `list_labelled` is a filtered scan a partial index serves, because scans join to stickers and
 chargers, and because lat, lon and evolving client metadata want PostGIS and JSONB. `psycopg` is
-imported inside `connect()`, so the module imports on a machine with no database at all.
-
-See [ADR 0004](docs/adr/0004-storage-behind-protocols.md).
+imported inside `connect()`, so the module imports with no database at all. See
+[ADR 0004](docs/adr/0004-storage-behind-protocols.md).
 
 ## Model
 
 `microsoft/trocr-base-printed`, fine-tuned on the last two decoder layers and the output head,
-84M of 334M parameters. Three reasons point the same way: with a few dozen labelled scans,
-updating all 334M is overfitting; the failure this model actually has is a receipt language prior
-it picked up from SROIE, which lives in the decoder; and full AdamW state for 334M parameters does
-not fit in 16 GB. See [ADR 0002](docs/adr/0002-model-choice.md).
+84M of 334M. Three reasons point the same way: on a few dozen scans, updating all 334M is
+overfitting; the failure it has is a receipt language prior from SROIE, which lives in the
+decoder; and full AdamW state for 334M does not fit in 16 GB. See [ADR 0002](docs/adr/0002-model-choice.md).
 
 `predict` receives text line crops, not whole stickers. Finding the printed ID inside a photo
 happens on the phone, which already knows where the QR block is.
@@ -131,9 +141,9 @@ app/
   main.py            app factory, the only place that picks storage implementations
   schemas.py         Pydantic contract shared by the API, the ML code and storage
   api/routes.py      the four routes
-  ml/                quality scoring, augmentation, dataset splitting, training, evaluation
-  storage/           Protocol definitions, in memory implementations, Postgres SQL
-docs/adr/            four decision records
+  ml/                quality scoring, augmentation, splitting, training, evaluation
+  storage/           Protocols, in memory implementations, Postgres SQL
+docs/                four ADRs and a recorded demo run
 scripts/             synthetic data generator
 tests/               31 tests, offline
 ```
